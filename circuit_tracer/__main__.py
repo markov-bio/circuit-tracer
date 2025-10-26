@@ -1,8 +1,18 @@
+# %%
+
 import argparse
 import logging
 import os
 import time
 import warnings
+
+from clt import MatryoshkaCLT
+
+from nnsight import LanguageModel
+
+from circuit_tracer.replacement_model import ReplacementModel, ReplacementModelConfig
+
+# %%
 
 
 def main():
@@ -30,12 +40,6 @@ def main():
             "Model architecture to use for attribution. Will be inferred if using "
             "'gemma' or 'llama' preset."
         ),
-    )
-    attr_parser.add_argument(
-        "-t",
-        "--transcoder_set",
-        required=True,
-        help="Transcoders to use for attribution. Presets: [gemma, llama]. Or path to config file.",
     )
     attr_parser.add_argument("-p", "--prompt", required=True, help="Input prompt text to analyze.")
     attr_parser.add_argument(
@@ -152,6 +156,7 @@ def run_attribution(args, parser):
 
     # Determine if we're creating graph files
     create_graph_files_enabled = args.slug is not None and args.graph_file_dir is not None
+    print("Creating graph files enabled:", create_graph_files_enabled)
 
     # Validate arguments
     if args.server and (not args.slug or not args.graph_file_dir):
@@ -164,15 +169,6 @@ def run_attribution(args, parser):
                 "(--slug and --graph_file_dir)"
             )
         )
-
-    # Infer model from transcoder_set if using presets
-    if not args.model:
-        if args.transcoder_set == "gemma":
-            args.model = "google/gemma-2-2b"
-        elif args.transcoder_set == "llama":
-            args.model = "meta-llama/Llama-3.2-1B"
-        else:
-            parser.error("--model must be specified when not using 'gemma' or 'llama' presets")
 
     # Ensure graph output directory exists if needed
     if create_graph_files_enabled:
@@ -209,17 +205,38 @@ def run_attribution(args, parser):
     from circuit_tracer.replacement_model import ReplacementModel
     from circuit_tracer.utils.create_graph_files import create_graph_files
 
-    model_instance = ReplacementModel.from_pretrained(args.model, args.transcoder_set, dtype=dtype)
+    llm_name = "openai-community/gpt2"
+    llm = LanguageModel(llm_name, device_map="auto")
+
+    arch = MatryoshkaCLT.load("clt.arch_ref", load_weights=True)
+    arch.setup()
+
+    clt = arch.trainable
+
+    cfg = ReplacementModelConfig(
+        llm_name=llm_name,
+        attn_format="transformer.h.{0}.attn.c_attn",
+        mlp_format="transformer.h.{0}.mlp",
+        embedding_site="transformer.wte",
+        ln_formats=["transformer.h.{0}.ln_1", "transformer.h.{0}.ln_2"],
+        n_layers=12,
+        d_data=768,
+        d_dict=768 * 8,
+    )
+
+    model_instance = ReplacementModel(
+        llm=llm,
+        clt=clt,
+        cfg=cfg,
+    )
 
     logging.info("Running attribution...")
     graph = attribute(
-        prompt=args.prompt,
         model=model_instance,
+        prompt=args.prompt,
         max_n_logits=args.max_n_logits,
         desired_logit_prob=args.desired_logit_prob,
         batch_size=args.batch_size,
-        verbose=args.verbose,
-        offload=args.offload,
         max_feature_nodes=args.max_feature_nodes,
     )
 
@@ -234,7 +251,6 @@ def run_attribution(args, parser):
         create_graph_files(
             graph_or_path=graph,  # Use the graph object directly
             slug=args.slug,
-            scan=None,  # No scan argument needed
             output_path=args.graph_file_dir,
             node_threshold=args.node_threshold,
             edge_threshold=args.edge_threshold,
@@ -259,3 +275,12 @@ def run_server(args):
 
 if __name__ == "__main__":
     main()
+
+# %%
+
+
+arch = MatryoshkaCLT.load("../clt.arch_ref", load_weights=True)
+arch.setup()
+
+clt = arch.trainable
+# %%

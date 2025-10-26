@@ -22,10 +22,7 @@ def load_graph_data(file_path) -> Graph:
     return graph
 
 
-scan_to_d_transcoder = {"gemma-2-2b": 2**15, "llama-3-131k-relu": 2**17}
-
-
-def create_nodes(graph: Graph, node_mask, tokenizer, cumulative_scores, scan):
+def create_nodes(graph: Graph, node_mask, tokenizer, cumulative_scores):
     """Create all nodes for the graph."""
     start_time = time.time()
 
@@ -36,19 +33,15 @@ def create_nodes(graph: Graph, node_mask, tokenizer, cumulative_scores, scan):
     error_end_idx = n_features + graph.n_pos * layers
     token_end_idx = error_end_idx + len(graph.input_tokens)
 
-    # we only need to know the d_transcoder if we're using a preset scan covering the
-    # whole transcoder set otherwise, if we're using individual transcoders, we don't
-    # need this info at all.
-    d_transcoder = scan_to_d_transcoder[scan] if isinstance(scan, str) else None
-
     for node_idx in node_mask.nonzero().squeeze().tolist():
+
         if node_idx in range(n_features):
             layer, pos, feat_idx = graph.active_features[graph.selected_features[node_idx]].tolist()
             nodes[node_idx] = Node.feature_node(
                 layer,
                 pos,
                 feat_idx,
-                num_features=d_transcoder,
+                num_features=graph.cfg.d_dict,
                 influence=cumulative_scores[node_idx],
                 activation=graph.activation_values[graph.selected_features[node_idx]].item(),
             )
@@ -111,25 +104,16 @@ def create_used_nodes_and_edges(graph: Graph, nodes, edge_mask):
     return used_nodes, used_edges
 
 
-def build_model(graph: Graph, used_nodes, used_edges, slug, scan, node_threshold, tokenizer):
+def build_model(graph: Graph, used_nodes, used_edges, slug, node_threshold, tokenizer):
     """Build the full model object."""
     start_time = time.time()
 
-    if isinstance(scan, list):
-        transcoder_list = scan
-        transcoder_list_str = "-".join(transcoder_list)
-        transcoder_list_hash = hash(transcoder_list_str)
-        scan = "custom-" + str(transcoder_list_hash)
-    else:
-        transcoder_list = []
-
     meta = Metadata(
         slug=slug,
-        scan=scan,
-        transcoder_list=transcoder_list,
         prompt_tokens=[process_token(tokenizer.decode(t)) for t in graph.input_tokens],
         prompt=graph.input_string,
         node_threshold=node_threshold,
+        scan="google/gemma-2-2b",
     )
 
     qparams = QParams(
@@ -157,7 +141,6 @@ def create_graph_files(
     graph_or_path: Union[Graph, str],
     slug: str,
     output_path,
-    scan=None,
     node_threshold=0.8,
     edge_threshold=0.98,
 ):
@@ -173,14 +156,6 @@ def create_graph_files(
     else:
         os.makedirs(output_path, exist_ok=True)
 
-    if scan is None:
-        if graph.scan is None:
-            raise ValueError(
-                "Neither scan nor graph.scan was set. One must be set to identify "
-                "which transcoders were used when creating the graph."
-            )
-        scan = graph.scan
-
     device = "cuda" if torch.cuda.is_available() else "cpu"
     graph.to(device)
     node_mask, edge_mask, cumulative_scores = (
@@ -188,10 +163,10 @@ def create_graph_files(
     )
     graph.to("cpu")
 
-    tokenizer = AutoTokenizer.from_pretrained(graph.cfg.tokenizer_name)
-    nodes = create_nodes(graph, node_mask, tokenizer, cumulative_scores, scan)
+    tokenizer = AutoTokenizer.from_pretrained(graph.cfg.llm_name)
+    nodes = create_nodes(graph, node_mask, tokenizer, cumulative_scores)
     used_nodes, used_edges = create_used_nodes_and_edges(graph, nodes, edge_mask)
-    model = build_model(graph, used_nodes, used_edges, slug, scan, node_threshold, tokenizer)
+    model = build_model(graph, used_nodes, used_edges, slug, node_threshold, tokenizer)
 
     # Write the output locally
     with open(os.path.join(output_path, f"{slug}.json"), "w") as f:

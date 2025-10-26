@@ -6,11 +6,10 @@ from pydantic import BaseModel
 
 class Metadata(BaseModel):
     slug: str
-    scan: str
-    transcoder_list: List[str]
     prompt_tokens: List[str]
     prompt: str
     node_threshold: float | None = None
+    scan: str
 
 
 class QParams(BaseModel):

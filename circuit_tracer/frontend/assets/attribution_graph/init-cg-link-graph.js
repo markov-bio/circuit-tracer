@@ -172,6 +172,9 @@ window.initCgLinkGraph = function({visState, renderAll, data, cgSel}){
   function drawLinks(links, ctx, strokeWidthOffset=0, colorOverride){
     ctx.clearRect(-c.margin.left, -c.margin.top, c.totalWidth, c.totalHeight)
     d3.sort(links, d => d.strokeWidth).forEach(d => {
+      // Skip drawing lines with zero weight
+      if (d.weight === 0) return
+      
       ctx.beginPath()
       ctx.moveTo(d.sourceNode.pos[0], d.sourceNode.pos[1])
       ctx.lineTo(d.targetNode.pos[0], d.targetNode.pos[1])

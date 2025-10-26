@@ -1,7 +1,8 @@
 from typing import List, NamedTuple, Optional, Union
 
 import torch
-from transformer_lens import HookedTransformerConfig
+
+from circuit_tracer.replacement_model import ReplacementModelConfig
 
 
 class Graph:
@@ -13,7 +14,7 @@ class Graph:
     selected_features: torch.Tensor
     activation_values: torch.Tensor
     logit_probabilities: torch.Tensor
-    cfg: HookedTransformerConfig
+    cfg: ReplacementModelConfig
     scan: Optional[Union[str, List[str]]]
 
     def __init__(
@@ -22,7 +23,7 @@ class Graph:
         input_tokens: torch.Tensor,
         active_features: torch.Tensor,
         adjacency_matrix: torch.Tensor,
-        cfg: HookedTransformerConfig,
+        cfg: ReplacementModelConfig,
         logit_tokens: torch.Tensor,
         logit_probabilities: torch.Tensor,
         selected_features: torch.Tensor,
@@ -80,6 +81,7 @@ class Graph:
         self.active_features = self.active_features.to(device)
         self.logit_tokens = self.logit_tokens.to(device)
         self.logit_probabilities = self.logit_probabilities.to(device)
+        self.selected_features = self.selected_features.to(device)
 
     def to_pt(self, path: str):
         """Saves the graph at the given path
@@ -196,6 +198,7 @@ def prune_graph(
     n_tokens = len(graph.input_tokens)
     n_logits = len(graph.logit_tokens)
     n_features = len(graph.selected_features)
+    print(f"Pruning graph with {n_features} features, {n_tokens} tokens, and {n_logits} logits")
 
     logit_weights = torch.zeros(
         graph.adjacency_matrix.shape[0], device=graph.adjacency_matrix.device
